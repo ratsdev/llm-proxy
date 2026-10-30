@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -69,8 +70,8 @@ func TestIdleTimeoutBody(t *testing.T) {
 
 	buffer := make([]byte, 16)
 	started := time.Now()
-	if _, err := body.Read(buffer); err == nil {
-		t.Fatal("expected an inactivity timeout")
+	if _, err := body.Read(buffer); !errors.Is(err, errUpstreamTimeout) {
+		t.Fatalf("err = %v, want the upstream timeout error", err)
 	}
 	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
 		t.Fatalf("timeout took %v", elapsed)

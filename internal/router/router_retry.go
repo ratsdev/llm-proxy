@@ -3,15 +3,23 @@ package router
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ratsdev/llm-proxy/internal/util"
 )
+
+// errUpstreamTimeout classifies an attempt the gateway aborted because the
+// upstream exceeded its read timeout. Naming the timeout explicitly keeps the
+// transport's "context canceled" out of client-facing errors, where it reads
+// as if the caller hung up.
+var errUpstreamTimeout = errors.New("upstream timeout")
 
 // retryableStatus lists the upstream statuses that trigger another attempt.
 var retryableStatus = map[int]bool{
@@ -115,7 +123,13 @@ func (r *Router) sendOnce(
 	readTimeout time.Duration,
 ) (*http.Response, error) {
 	requestCtx, cancel := context.WithCancel(ctx)
-	timer := time.AfterFunc(readTimeout, cancel)
+	// The timeout aborts the request inside client.Do, whose error would
+	// otherwise surface as the ambiguous "context canceled".
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(readTimeout, func() {
+		timedOut.Store(true)
+		cancel()
+	})
 
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
@@ -129,11 +143,17 @@ func (r *Router) sendOnce(
 	timer.Stop()
 	if err != nil {
 		cancel()
+		if timedOut.Load() {
+			return nil, fmt.Errorf("%w after %s", errUpstreamTimeout, readTimeout)
+		}
 		return nil, err
 	}
 	if ctxErr := requestCtx.Err(); ctxErr != nil {
 		_ = response.Body.Close()
 		cancel()
+		if timedOut.Load() {
+			return nil, fmt.Errorf("%w after %s", errUpstreamTimeout, readTimeout)
+		}
 		return nil, ctxErr
 	}
 	response.Body = newIdleTimeoutBody(response.Body, readTimeout, cancel)

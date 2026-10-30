@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -139,19 +140,27 @@ func newHTTPClient(proxyURL string) (*http.Client, error) {
 // successful read, so a slow but steady stream is not interrupted; the overall
 // deadline is never reset.
 type idleTimeoutBody struct {
-	body    io.ReadCloser
-	idle    *time.Timer
-	total   *time.Timer
-	cancel  context.CancelFunc
-	timeout time.Duration
-	once    sync.Once
+	body     io.ReadCloser
+	idle     *time.Timer
+	total    *time.Timer
+	cancel   context.CancelFunc
+	timeout  time.Duration
+	once     sync.Once
+	timedOut atomic.Bool
 }
 
 func newIdleTimeoutBody(body io.ReadCloser, timeout time.Duration, cancel context.CancelFunc) *idleTimeoutBody {
 	wrapped := &idleTimeoutBody{body: body, cancel: cancel, timeout: timeout}
-	wrapped.idle = time.AfterFunc(timeout, cancel)
-	wrapped.total = time.AfterFunc(maxStreamDuration, cancel)
+	wrapped.idle = time.AfterFunc(timeout, wrapped.timeoutCancel)
+	wrapped.total = time.AfterFunc(maxStreamDuration, wrapped.timeoutCancel)
 	return wrapped
+}
+
+// timeoutCancel marks the reply as timed out before aborting the read, so Read
+// reports the timeout instead of the transport's "context canceled".
+func (b *idleTimeoutBody) timeoutCancel() {
+	b.timedOut.Store(true)
+	b.cancel()
 }
 
 func (b *idleTimeoutBody) Read(p []byte) (int, error) {
@@ -161,6 +170,9 @@ func (b *idleTimeoutBody) Read(p []byte) (int, error) {
 		b.idle.Reset(b.timeout)
 	} else {
 		b.idle.Stop()
+		if b.timedOut.Load() {
+			return n, errUpstreamTimeout
+		}
 	}
 	return n, err
 }

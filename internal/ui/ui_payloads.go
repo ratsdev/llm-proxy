@@ -40,7 +40,9 @@ func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"models": models,
-		"total":  len(cfg.Models),
+		// total counts what this account can actually call, not every
+		// configured model; members only ever see their allow-list.
+		"total": len(models),
 	})
 }
 

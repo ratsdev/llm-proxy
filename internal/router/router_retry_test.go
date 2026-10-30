@@ -116,6 +116,35 @@ func TestRouterReturnsLastRetryableError(t *testing.T) {
 	}
 }
 
+// An upstream that exceeds its read timeout must report the timeout rather
+// than the transport's "context canceled", which reads like the caller hung
+// up.
+func TestRouterReportsUpstreamTimeout(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	server := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	})
+	defer close(release)
+
+	p := testProvider("slow", server.URL, "/chat/completions")
+	p.MaxRetries = 0
+	timeout := 0.05
+	model := &Model{ID: "m", Timeout: &timeout, Providers: []ModelProvider{{ProviderID: "slow", UpstreamModel: "u"}}}
+
+	router, _ := NewRouter(testConfig([]*Provider{p}, model), WithSleep(noSleep))
+	defer router.Close()
+
+	_, err := send(t.Context(), router, model, textRequest("hi"), nil, "", "chat_completions")
+	if err == nil {
+		t.Fatal("expected a timeout error")
+	}
+	if !strings.Contains(err.Error(), "upstream timeout") || strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestRouterContextCancellationStopsRetries(t *testing.T) {
 	t.Parallel()
 

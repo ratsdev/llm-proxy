@@ -842,6 +842,11 @@ func TestMemberModelCatalogHonorsAllowList(t *testing.T) {
 	if model["id"] != "m1" || model["name"] != "M1" {
 		t.Fatalf("reader model = %v", model)
 	}
+	// total reflects the models this account can call, not every configured
+	// model.
+	if catalog["total"] != float64(1) {
+		t.Fatalf("reader catalog total = %v", catalog["total"])
+	}
 	if _, leaked := model["providers"].([]any); leaked {
 		t.Fatalf("catalog exposed provider bindings: %v", model)
 	}
@@ -859,6 +864,9 @@ func TestMemberModelCatalogHonorsAllowList(t *testing.T) {
 	catalog = uiDecode(t, uiCall(t, reader, http.MethodGet, server.URL+"/api/ui/catalog", "", nil))
 	if listed := catalog["models"].([]any); len(listed) != 3 {
 		t.Fatalf("wildcard catalog = %v", catalog)
+	}
+	if catalog["total"] != float64(3) {
+		t.Fatalf("wildcard catalog total = %v", catalog["total"])
 	}
 }
 

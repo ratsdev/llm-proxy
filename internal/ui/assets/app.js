@@ -905,13 +905,15 @@
 
   function confirmDelete(kind, name, onConfirm) {
     const kindLabel = kind === "API key" ? "API Key" : titleCase(kind);
+    // API keys are deleted by display name; the other records by ID.
+    const identifier = kind === "API key" ? "name" : "ID";
     openModal(
       "Delete " + kindLabel,
       "This cannot be undone.",
-      [{ name: "confirm", label: "Type the " + kindLabel + " ID to confirm", placeholder: name }],
+      [{ name: "confirm", label: "Type the " + kindLabel + " " + identifier + " to confirm", placeholder: name }],
       async (values) => {
         if (values.confirm.trim() !== name) {
-          throw new Error("The ID you typed doesn't match.");
+          throw new Error("The " + identifier + " you typed doesn't match.");
         }
         await onConfirm();
       },
