@@ -3016,10 +3016,11 @@
   // ------------------------------------------------------------ API keys
 
   function matchesKey(key, term) {
-    return matchesQuery([key.id, key.name, key.key, key.created_at], term);
+    return matchesQuery([key.id, key.name, key.key, key.created_at, key.disabled ? "disabled" : ""], term);
   }
 
   function keyRow(key) {
+    const disabled = Boolean(key.disabled);
     const copy = el(
       "button",
       {
@@ -3031,10 +3032,11 @@
       },
       [icon("copy")]
     );
-    return el("article", { class: "list-row key-row" }, [
+    return el("article", { class: "list-row key-row" + (disabled ? " is-disabled" : "") }, [
       el("div", { class: "list-identity" }, [
         el("div", { class: "list-title" }, [
           el("h3", { class: "model-name", text: key.name || "API Key" }),
+          disabled ? chip("Disabled", "warn") : null,
         ]),
         el("span", { class: "list-sub mono", text: key.id }),
       ]),
@@ -3049,6 +3051,12 @@
       el("div", { class: "list-field list-actions" }, [
         el("span", { class: "list-label", text: "Actions" }),
         el("div", { class: "row-actions" }, [
+          el("button", {
+            class: "btn ghost small",
+            type: "button",
+            text: disabled ? "Enable" : "Disable",
+            on: { click: () => toggleKey(key) },
+          }),
           el("button", {
             class: "btn ghost small danger",
             type: "button",
@@ -3132,6 +3140,19 @@
       await api("/keys/" + encodeURIComponent(key.id), { method: "DELETE" });
       await loadCurrent(true);
     });
+  }
+
+  // toggleKey suspends or restores a key. Disabling is reversible, so it takes
+  // effect immediately instead of asking for the delete confirmation.
+  async function toggleKey(key) {
+    const disabled = !key.disabled;
+    try {
+      await api("/keys/" + encodeURIComponent(key.id), { method: "PUT", body: { disabled } });
+      await loadCurrent(true);
+      showToast(disabled ? "API key disabled." : "API key enabled.");
+    } catch (failure) {
+      showToast(failure.message);
+    }
   }
 
   // -------------------------------------------------------------- requests

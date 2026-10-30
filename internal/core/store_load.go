@@ -17,7 +17,7 @@ func (s *Store) LoadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	usersByID, usersByKey, err := s.loadUsers()
+	usersByID, usersByKey, disabledKeys, err := s.loadUsers()
 	if err != nil {
 		return nil, err
 	}
@@ -41,6 +41,7 @@ func (s *Store) LoadConfig() (*Config, error) {
 		Models:               models,
 		UsersByKey:           usersByKey,
 		UsersByID:            usersByID,
+		DisabledKeys:         disabledKeys,
 		DropParams:           strings.EqualFold(strings.TrimSpace(rawDropParams), "true"),
 		SelfRegistration:     registration.SelfRegistration,
 		HasAdmin:             hasAdmin,
@@ -171,10 +172,10 @@ func (s *Store) loadModelProviders(modelID string) ([]ModelProviderInput, error)
 	return bindings, nil
 }
 
-func (s *Store) loadUsers() (map[string]*User, map[string]*User, error) {
+func (s *Store) loadUsers() (map[string]*User, map[string]*User, map[string]bool, error) {
 	rows, err := s.db.Query(`SELECT ` + userFields + ` FROM users ORDER BY id`)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load users: %w", err)
+		return nil, nil, nil, fmt.Errorf("load users: %w", err)
 	}
 
 	byID := make(map[string]*User)
@@ -182,49 +183,54 @@ func (s *Store) loadUsers() (map[string]*User, map[string]*User, error) {
 		user, err := scanUser(rows)
 		if err != nil {
 			_ = rows.Close()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		byID[user.ID] = user
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, nil, fmt.Errorf("load users: %w", err)
+		return nil, nil, nil, fmt.Errorf("load users: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
-	keyRows, err := s.db.Query(`SELECT user_id, key FROM api_keys ORDER BY created_at, id`)
+	keyRows, err := s.db.Query(`SELECT user_id, key, disabled FROM api_keys ORDER BY created_at, id`)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load api keys: %w", err)
+		return nil, nil, nil, fmt.Errorf("load api keys: %w", err)
 	}
 	defer func() { _ = keyRows.Close() }()
 
 	byKey := make(map[string]*User)
+	disabled := make(map[string]bool)
 	for keyRows.Next() {
 		var (
-			userID string
-			key    string
+			userID    string
+			key       string
+			suspended int
 		)
-		if err := keyRows.Scan(&userID, &key); err != nil {
-			return nil, nil, fmt.Errorf("scan api key: %w", err)
+		if err := keyRows.Scan(&userID, &key, &suspended); err != nil {
+			return nil, nil, nil, fmt.Errorf("scan api key: %w", err)
 		}
 		user, ok := byID[userID]
 		if !ok {
-			return nil, nil, fmt.Errorf("api key references unknown user %q", userID)
+			return nil, nil, nil, fmt.Errorf("api key references unknown user %q", userID)
 		}
 		if key == "" {
 			continue
 		}
 		if _, exists := byKey[key]; exists {
-			return nil, nil, fmt.Errorf("duplicate api key for user %q", userID)
+			return nil, nil, nil, fmt.Errorf("duplicate api key for user %q", userID)
 		}
 		byKey[key] = user
+		if suspended != 0 {
+			disabled[key] = true
+		}
 	}
 	if err := keyRows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("load api keys: %w", err)
+		return nil, nil, nil, fmt.Errorf("load api keys: %w", err)
 	}
-	return byID, byKey, nil
+	return byID, byKey, disabled, nil
 }
 
 type rowScanner interface {

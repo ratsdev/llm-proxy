@@ -665,7 +665,37 @@ func TestConsoleAPIKeyLifecycle(t *testing.T) {
 		t.Fatalf("key list = %v, want one entry", listed["keys"])
 	}
 
+	// Suspending keeps the key (and its secret) in place, flagged disabled.
 	id, _ := key["id"].(string)
+	if status := fixture.call(t, admin, http.MethodPut, "/api/ui/keys/"+id, `{"disabled":true}`).StatusCode; status != http.StatusOK {
+		t.Fatalf("disable key status = %d, want %d", status, http.StatusOK)
+	}
+	disabled := decodeConsole(t, fixture.call(t, admin, http.MethodGet, "/api/ui/keys", ""))
+	disabledKeys, _ := disabled["keys"].([]any)
+	if len(disabledKeys) != 1 {
+		t.Fatalf("key list after disable = %v", disabled["keys"])
+	}
+	if entry, _ := disabledKeys[0].(map[string]any); entry["disabled"] != true || entry["key"] != secret {
+		t.Fatalf("disabled key entry = %v", entry)
+	}
+
+	// A body without the flag must not silently re-enable the key.
+	if status := fixture.call(t, admin, http.MethodPut, "/api/ui/keys/"+id, `{}`).StatusCode; status != http.StatusBadRequest {
+		t.Fatalf("missing disabled flag status = %d, want %d", status, http.StatusBadRequest)
+	}
+
+	if status := fixture.call(t, admin, http.MethodPut, "/api/ui/keys/"+id, `{"disabled":false}`).StatusCode; status != http.StatusOK {
+		t.Fatalf("enable key status = %d, want %d", status, http.StatusOK)
+	}
+	enabled := decodeConsole(t, fixture.call(t, admin, http.MethodGet, "/api/ui/keys", ""))
+	enabledKeys, _ := enabled["keys"].([]any)
+	if len(enabledKeys) != 1 {
+		t.Fatalf("key list after enable = %v", enabled["keys"])
+	}
+	if entry, _ := enabledKeys[0].(map[string]any); entry["disabled"] != false {
+		t.Fatalf("re-enabled key entry = %v", entry)
+	}
+
 	if status := fixture.call(t, admin, http.MethodDelete, "/api/ui/keys/"+id, "").StatusCode; status != http.StatusOK {
 		t.Fatalf("delete key status = %d, want %d", status, http.StatusOK)
 	}

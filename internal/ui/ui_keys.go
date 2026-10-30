@@ -36,6 +36,31 @@ func (h *Handler) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	h.saveAndReload(w, "API key created.", map[string]any{"key": key})
 }
 
+func (h *Handler) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUIUserStore(w, r)
+	if !ok {
+		return
+	}
+	object, ok := readUIObject(w, r)
+	if !ok {
+		return
+	}
+	disabled, ok := object["disabled"].(bool)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "The 'disabled' field must be a boolean.", "invalid_body")
+		return
+	}
+	if err := h.store.SetAPIKeyDisabled(user.ID, r.PathValue("id"), disabled); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	message := "API key enabled."
+	if disabled {
+		message = "API key disabled."
+	}
+	h.saveAndReload(w, message, nil)
+}
+
 func (h *Handler) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUIUserStore(w, r)
 	if !ok {

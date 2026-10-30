@@ -32,7 +32,7 @@ A self-hosted, multi-endpoint LLM gateway written in Go. Give every client one b
 - **Web-configured SQLite store.** Provider catalogs, model alias bindings and capabilities, console accounts, and per-user API keys, plus password changes. Every write reloads the live routing stack atomically.
 - **Administrator registration.** No account is created on start. Open the Web console, register the first account, and that account becomes the administrator; any username is allowed. Registration closes as soon as the administrator exists.
 - **Optional self-registration.** An administrator can enable member self-registration and choose the default model allow-list assigned to new accounts. The switch and defaults are managed from **Administration → Settings**.
-- **Accounts and self-service keys.** Administrators create ordinary users, who sign in to the console with a username and password and manage their own gateway API keys. Optional per-user model allow-lists. API authentication is disabled while no API keys exist.
+- **Accounts and self-service keys.** Administrators create ordinary users, who sign in to the console with a username and password and manage their own gateway API keys. A key can be disabled temporarily and re-enabled later without reissuing it. Optional per-user model allow-lists. API authentication is disabled while no API keys exist.
 - **Model listing.** OpenAI-compatible `GET /api/v1/models` and `GET /api/v1/models/{id}`, filtered by the caller's ACL.
 - **Web console.** Dashboard, models, providers, users, API keys, recent requests, and account settings at `/`.
 - **Operational niceties.** Health endpoint, one access-log line per API operation, request IDs, provider response headers, graceful shutdown, and a small multi-stage Docker image.
@@ -199,7 +199,9 @@ Each account can create up to 25 API keys from the **API keys** page. A key is s
 | --- | --- | --- |
 | `name` | no | Label used to recognize the key. Defaults to `API key`. |
 
-**API authentication is disabled while no API keys exist.** Create at least one key before exposing the gateway to clients. Do not expose an unauthenticated instance to the internet.
+A key can be **disabled** from the **API keys** page: it stays listed with its secret but stops authenticating model requests until it is enabled again. Suspending a key is reversible, it still counts toward the 25-key limit, and requests made with it are rejected with `401` and the `api_key_disabled` error code.
+
+**API authentication is disabled while no API keys exist.** Create at least one key before exposing the gateway to clients. Disabled keys still count as configured credentials, so anonymous requests stay rejected as long as any key exists; deleting the last key re-opens anonymous access. Do not expose an unauthenticated instance to the internet.
 
 ### Registration settings
 
@@ -239,7 +241,7 @@ Open `http://127.0.0.1:4000/`.
 - **Administrators** see Overview, Models, Requests, API keys, and Account in the sidebar. Model, provider, user, and registration management moved out of the sidebar and open from the header **Manage** button at `#/admin/models`, `#/admin/providers`, `#/admin/users`, and `#/admin/settings`; these pages share a stable **Administration** heading and a tab bar.
 - **Members** can open Overview, Models, Requests, API keys, and Account. Their Overview and Requests views are scoped to their own traffic, and provider names, upstream model IDs, provider counts and provider breakdowns are hidden from them.
 - **Request history** is shared in memory, but administrators see every account while members see only their own requests.
-- **API keys** shows every gateway endpoint URL with copy buttons, alongside each account's own keys.
+- **API keys** shows every gateway endpoint URL with copy buttons, alongside each account's own keys, with a per-key **Disable**/**Enable** switch.
 
 | Page | Shows |
 | --- | --- |
@@ -249,11 +251,11 @@ Open `http://127.0.0.1:4000/`.
 | Providers | NewAPI-style endpoint rows with type, converter, and path, upstream model catalog, retry/timeout settings, and proxy scheme; create, edit, and delete |
 | Users | Console accounts, roles, API-key counts, and allow-lists; administrators create, edit, and delete ordinary users |
 | Settings (administration) | Self-registration switch and the default model allow-list assigned to self-registered accounts |
-| API keys | Full gateway endpoint URLs plus every account's own credentials: create, copy, and delete |
+| API keys | Full gateway endpoint URLs plus every account's own credentials: create, copy, disable/enable, and delete |
 | Account | Identity, role, session expiry, and password change |
 | Requests | Recent model traffic: request ID, model, endpoint type, stream flag, status, duration, TTFT, output tokens per second, and tokens; provider details are administrator-only, and members see only their own requests |
 
-The console's API lives under `/api/ui`: `POST /api/ui/register` (first administrator or self-registration), the public `GET /api/ui/registration` status, `POST /api/ui/login`, `POST /api/ui/logout`, `POST /api/ui/password`, `GET`/`PUT /api/ui/settings` for administrators, the member-facing `GET /api/ui/catalog`, authenticated reads, CRUD under `/api/ui/providers`, `/api/ui/models`, and `/api/ui/users`, and self-service key management under `/api/ui/keys`.
+The console's API lives under `/api/ui`: `POST /api/ui/register` (first administrator or self-registration), the public `GET /api/ui/registration` status, `POST /api/ui/login`, `POST /api/ui/logout`, `POST /api/ui/password`, `GET`/`PUT /api/ui/settings` for administrators, the member-facing `GET /api/ui/catalog`, authenticated reads, CRUD under `/api/ui/providers`, `/api/ui/models`, and `/api/ui/users`, and self-service key management under `/api/ui/keys` (`PUT /api/ui/keys/{id}` with `{"disabled": true|false}` suspends or restores a key).
 
 Details worth knowing:
 

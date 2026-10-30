@@ -268,3 +268,64 @@ func TestStoreAdministratorIsProtectedFromUserEndpoints(t *testing.T) {
 		t.Fatal("SaveUser() granted administrator rights")
 	}
 }
+
+// Disabling a key suspends authentication without deleting the credential, so
+// re-enabling it restores the same secret.
+func TestStoreAPIKeyDisableAndEnable(t *testing.T) {
+	t.Parallel()
+
+	store := openTestStore(t, filepath.Join(t.TempDir(), "proxy.db"))
+	for _, id := range []string{"alice", "bob"} {
+		if _, err := store.SaveUser(UserInput{ID: id, Name: id, Password: id + "-password"}); err != nil {
+			t.Fatalf("save %s: %v", id, err)
+		}
+	}
+	key, err := store.CreateAPIKey("alice", "Laptop")
+	if err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+
+	// A key is owned by one account; another account cannot suspend it.
+	if err := store.SetAPIKeyDisabled("bob", key.ID, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-user disable = %v", err)
+	}
+	if err := store.SetAPIKeyDisabled("alice", key.ID, true); err != nil {
+		t.Fatalf("disable own key: %v", err)
+	}
+	keys, err := store.ListAPIKeys("alice")
+	if err != nil {
+		t.Fatalf("list keys: %v", err)
+	}
+	if len(keys) != 1 || !keys[0].Disabled {
+		t.Fatalf("keys after disable = %+v", keys)
+	}
+	cfg, err := store.LoadConfig()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if cfg.UsersByKey[key.Key] == nil {
+		t.Fatal("disabled key vanished from the authentication index")
+	}
+	if !cfg.DisabledKeys[key.Key] {
+		t.Fatal("disabled key is not marked as suspended in the snapshot")
+	}
+
+	// Re-enabling restores the same credential.
+	if err := store.SetAPIKeyDisabled("alice", key.ID, false); err != nil {
+		t.Fatalf("enable own key: %v", err)
+	}
+	keys, err = store.ListAPIKeys("alice")
+	if err != nil {
+		t.Fatalf("list keys after enable: %v", err)
+	}
+	if len(keys) != 1 || keys[0].Disabled || keys[0].Key != key.Key {
+		t.Fatalf("keys after enable = %+v", keys)
+	}
+	cfg, err = store.LoadConfig()
+	if err != nil {
+		t.Fatalf("load config after enable: %v", err)
+	}
+	if cfg.DisabledKeys[key.Key] {
+		t.Fatal("re-enabled key is still suspended in the snapshot")
+	}
+}

@@ -61,6 +61,7 @@ func (s *Store) migrate() error {
 			user_id    TEXT NOT NULL,
 			name       TEXT NOT NULL DEFAULT '',
 			key        TEXT NOT NULL UNIQUE,
+			disabled   INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL,
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 		)`,
@@ -70,6 +71,9 @@ func (s *Store) migrate() error {
 		if _, err := s.db.Exec(statement); err != nil {
 			return fmt.Errorf("migrate database: %w", err)
 		}
+	}
+	if err := s.migrateAPIKeyDisabled(); err != nil {
+		return err
 	}
 	if err := s.migrateProviderEndpoints(); err != nil {
 		return err
@@ -132,6 +136,22 @@ func (s *Store) migrateUserAPIKeys() error {
 	}
 	if _, err := s.db.Exec(`ALTER TABLE users DROP COLUMN api_key`); err != nil {
 		return fmt.Errorf("migrate users: drop api_key: %w", err)
+	}
+	return nil
+}
+
+// migrateAPIKeyDisabled adds the temporary-suspension flag. Keys written by an
+// older release are active, which is what the column default records.
+func (s *Store) migrateAPIKeyDisabled() error {
+	columns, err := s.tableColumns("api_keys")
+	if err != nil {
+		return err
+	}
+	if columns["disabled"] {
+		return nil
+	}
+	if _, err := s.db.Exec(`ALTER TABLE api_keys ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("migrate api_keys: add disabled: %w", err)
 	}
 	return nil
 }

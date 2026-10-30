@@ -143,6 +143,10 @@ type Config struct {
 	Models     map[string]*Model
 	UsersByKey map[string]*User
 	UsersByID  map[string]*User
+	// DisabledKeys holds temporarily suspended credentials. They stay in
+	// UsersByKey so a deployment whose keys are all disabled still requires
+	// authentication instead of silently accepting anonymous requests.
+	DisabledKeys map[string]bool
 	// DropParams removes null values and litellm_/_-prefixed fields before a
 	// request is forwarded. It is a compatibility switch for the internal
 	// settings table.
@@ -225,11 +229,13 @@ type UserInput struct {
 	KeyCount      int      `json:"key_count"`
 }
 
-// APIKeyInput describes one gateway credential owned by a user.
+// APIKeyInput describes one gateway credential owned by a user. Disabled is a
+// temporary suspension: the key stays listed but no longer authenticates.
 type APIKeyInput struct {
 	ID        string `json:"id"`
 	UserID    string `json:"user_id"`
 	Name      string `json:"name"`
 	Key       string `json:"key"`
+	Disabled  bool   `json:"disabled"`
 	CreatedAt string `json:"created_at"`
 }

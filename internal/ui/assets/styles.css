@@ -1276,6 +1276,12 @@ select.select {
   border-color: rgba(57, 201, 139, 0.2);
 }
 
+.chip.warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: rgba(240, 169, 74, 0.28);
+}
+
 .chip.endpoint {
   color: #9ecbff;
   background: rgba(26, 117, 197, 0.16);
@@ -1430,7 +1436,7 @@ select.select {
 .list-row.key-row {
   grid-template-columns:
     minmax(0, 1.1fr) minmax(0, 2.6fr) minmax(0, 0.9fr)
-    minmax(92px, 0.5fr);
+    minmax(136px, 0.6fr);
 }
 
 .list-head.user-row,
@@ -1461,6 +1467,16 @@ select.select {
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A suspended key stays visible but reads as inactive: the credentials are
+   dimmed while the row keeps its Enable and Delete actions usable. */
+.key-row.is-disabled .key-secret {
+  opacity: 0.45;
+}
+
+.key-row.is-disabled .model-name {
+  color: var(--muted);
 }
 
 .list-head {

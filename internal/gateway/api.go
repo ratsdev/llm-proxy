@@ -266,6 +266,10 @@ func (s *Server) authenticate(r *http.Request) (*User, *util.Error) {
 	if !ok {
 		return nil, util.New(401, "Invalid API key.", "authentication_error", "invalid_api_key", nil)
 	}
+	// Suspended keys stay in the lookup table; see Config.DisabledKeys.
+	if s.cfg.DisabledKeys[token] {
+		return nil, util.New(401, "This API key is disabled.", "authentication_error", "api_key_disabled", nil)
+	}
 	return user, nil
 }
 

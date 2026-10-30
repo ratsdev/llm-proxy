@@ -267,9 +267,10 @@ func (s *Store) DeleteUser(id string) error {
 
 const maxAPIKeysPerUser = 25
 
-// ListAPIKeys returns one account's keys, newest first.
+// ListAPIKeys returns one account's keys, newest first. Disabled keys are
+// listed too, so the console can show and re-enable them.
 func (s *Store) ListAPIKeys(userID string) ([]APIKeyInput, error) {
-	rows, err := s.db.Query(`SELECT id, user_id, name, key, created_at
+	rows, err := s.db.Query(`SELECT id, user_id, name, key, disabled, created_at
 		FROM api_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list api keys: %w", err)
@@ -277,10 +278,14 @@ func (s *Store) ListAPIKeys(userID string) ([]APIKeyInput, error) {
 	defer func() { _ = rows.Close() }()
 	out := make([]APIKeyInput, 0)
 	for rows.Next() {
-		var key APIKeyInput
-		if err := rows.Scan(&key.ID, &key.UserID, &key.Name, &key.Key, &key.CreatedAt); err != nil {
+		var (
+			key      APIKeyInput
+			disabled int
+		)
+		if err := rows.Scan(&key.ID, &key.UserID, &key.Name, &key.Key, &disabled, &key.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan api key: %w", err)
 		}
+		key.Disabled = disabled != 0
 		out = append(out, key)
 	}
 	return out, rows.Err()
@@ -352,6 +357,20 @@ func (s *Store) CreateAPIKey(userID, name string) (APIKeyInput, error) {
 		return input, nil
 	}
 	return APIKeyInput{}, fmt.Errorf("could not allocate a unique API key")
+}
+
+// SetAPIKeyDisabled suspends or restores one key, scoped to its owner so a user
+// cannot disable another account's credential.
+func (s *Store) SetAPIKeyDisabled(userID, keyID string, disabled bool) error {
+	result, err := s.db.Exec(`UPDATE api_keys SET disabled = ? WHERE id = ? AND user_id = ?`,
+		boolInt(disabled), keyID, userID)
+	if err != nil {
+		return fmt.Errorf("update api key: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // DeleteAPIKey removes one key, scoped to its owner so a user cannot delete

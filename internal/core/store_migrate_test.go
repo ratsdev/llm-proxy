@@ -321,3 +321,65 @@ func TestStoreMigratesLegacyUserAPIKey(t *testing.T) {
 		t.Fatal("legacy api_key column survived the migration")
 	}
 }
+
+// Keys written before the suspension flag existed stay active and can be
+// disabled after the migration.
+func TestStoreMigratesAPIKeyDisabledColumn(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "legacy-keys.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open legacy database: %v", err)
+	}
+	statements := []string{
+		`CREATE TABLE users (
+			id             TEXT PRIMARY KEY,
+			name           TEXT NOT NULL DEFAULT '',
+			allowed_models TEXT NOT NULL DEFAULT '[]',
+			is_admin       INTEGER NOT NULL DEFAULT 0,
+			password_hash  TEXT NOT NULL DEFAULT '',
+			created_at     TEXT NOT NULL,
+			updated_at     TEXT NOT NULL
+		)`,
+		`CREATE TABLE api_keys (
+			id         TEXT PRIMARY KEY,
+			user_id    TEXT NOT NULL,
+			name       TEXT NOT NULL DEFAULT '',
+			key        TEXT NOT NULL UNIQUE,
+			created_at TEXT NOT NULL
+		)`,
+		`INSERT INTO users (id, name, allowed_models, is_admin, password_hash, created_at, updated_at)
+			VALUES ('legacy', 'Legacy', '["*"]', 0, '', '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z')`,
+		`INSERT INTO api_keys (id, user_id, name, key, created_at)
+			VALUES ('key_legacy', 'legacy', 'Old', 'sk-old', '2024-01-01T00:00:00Z')`,
+	}
+	for _, statement := range statements {
+		if _, err := db.Exec(statement); err != nil {
+			_ = db.Close()
+			t.Fatalf("prepare legacy database: %v", err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close legacy database: %v", err)
+	}
+
+	store := openTestStore(t, path)
+	keys, err := store.ListAPIKeys("legacy")
+	if err != nil {
+		t.Fatalf("list migrated keys: %v", err)
+	}
+	if len(keys) != 1 || keys[0].Disabled {
+		t.Fatalf("migrated keys = %+v", keys)
+	}
+	if err := store.SetAPIKeyDisabled("legacy", "key_legacy", true); err != nil {
+		t.Fatalf("disable migrated key: %v", err)
+	}
+	cfg, err := store.LoadConfig()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if cfg.UsersByKey["sk-old"] == nil || !cfg.DisabledKeys["sk-old"] {
+		t.Fatalf("migrated key state = %+v / suspended %v", cfg.UsersByKey["sk-old"], cfg.DisabledKeys["sk-old"])
+	}
+}

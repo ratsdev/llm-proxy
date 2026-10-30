@@ -108,6 +108,32 @@ func TestServerModelListingRespectsACL(t *testing.T) {
 	}
 }
 
+// A suspended key keeps its identity but loses access, and the deployment
+// still demands a credential instead of falling back to anonymous access.
+func TestServerRejectsDisabledAPIKey(t *testing.T) {
+	t.Parallel()
+
+	server := newTestServer(t, &fakeRouter{}, func(cfg *Config) {
+		cfg.DisabledKeys = map[string]bool{"key-a": true}
+	})
+
+	response := doJSON(t, http.MethodGet, server.URL+"/api/v1/models", "key-a", "")
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("disabled key status = %d, want 401", response.StatusCode)
+	}
+	errorObject, _ := decodeBody(t, response)["error"].(map[string]any)
+	if errorObject["code"] != "api_key_disabled" {
+		t.Fatalf("disabled key error = %v", errorObject)
+	}
+
+	if response := doJSON(t, http.MethodGet, server.URL+"/api/v1/models", "key-b", ""); response.StatusCode != http.StatusOK {
+		t.Fatalf("enabled key status = %d, want 200", response.StatusCode)
+	}
+	if response := doJSON(t, http.MethodGet, server.URL+"/api/v1/models", "", ""); response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous status = %d, want 401", response.StatusCode)
+	}
+}
+
 func TestServerRequestErrors(t *testing.T) {
 	t.Parallel()
 

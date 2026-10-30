@@ -158,6 +158,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET "+apiPrefix+"keys", h.handleListKeys)
 	mux.HandleFunc("POST "+apiPrefix+"keys", h.handleCreateKey)
+	mux.HandleFunc("PUT "+apiPrefix+"keys/{id}", h.handleUpdateKey)
 	mux.HandleFunc("DELETE "+apiPrefix+"keys/{id}", h.handleDeleteKey)
 
 	// Methodless catch-alls keep method errors and unknown UI API paths in the
