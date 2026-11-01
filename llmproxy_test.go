@@ -5,16 +5,17 @@ import (
 	"testing"
 
 	llmproxy "github.com/ratsdev/llm-proxy"
-	"github.com/ratsdev/llm-proxy/internal/gateway"
+	"github.com/ratsdev/llm-proxy/internal/core"
+	"github.com/ratsdev/llm-proxy/internal/store"
 )
 
 // The root package is the only supported import path, so these tests use it
 // exclusively: if the facade stops exposing something the CLI or an embedder
 // needs, they stop compiling.
 
-func TestVersionMirrorsGateway(t *testing.T) {
-	if llmproxy.Version != gateway.Version {
-		t.Fatalf("llmproxy.Version = %q, gateway.Version = %q", llmproxy.Version, gateway.Version)
+func TestVersionMirrorsCore(t *testing.T) {
+	if llmproxy.Version != core.Version {
+		t.Fatalf("llmproxy.Version = %q, core.Version = %q", llmproxy.Version, core.Version)
 	}
 	if llmproxy.Version == "" {
 		t.Fatal("empty version")
@@ -22,13 +23,13 @@ func TestVersionMirrorsGateway(t *testing.T) {
 }
 
 func TestFacadeOpensStoreAndBuildsApp(t *testing.T) {
-	store, err := llmproxy.OpenStore(filepath.Join(t.TempDir(), "proxy.db"))
+	database, err := llmproxy.OpenStore(filepath.Join(t.TempDir(), "proxy.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = database.Close() })
 
-	app, err := llmproxy.NewApp(store, nil)
+	app, err := llmproxy.NewApp(database, nil)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -45,7 +46,7 @@ func TestFacadeOpensStoreAndBuildsApp(t *testing.T) {
 		_ *llmproxy.Model
 		_ *llmproxy.Provider
 	)
-	if llmproxy.DefaultDatabasePath != gateway.DefaultDatabasePath {
+	if llmproxy.DefaultDatabasePath != store.DefaultDatabasePath {
 		t.Fatalf("DefaultDatabasePath = %q", llmproxy.DefaultDatabasePath)
 	}
 }

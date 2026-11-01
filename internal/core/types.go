@@ -1,3 +1,10 @@
+// Package core holds the gateway's configuration model: providers, models,
+// users, the route table, validation and entity builders, password hashing and
+// the sentinel errors shared with the store and the console.
+//
+// Config is an immutable snapshot rebuilt by internal/store whenever an
+// administrator changes a record; the HTTP layer swaps snapshots instead of
+// mutating shared state.
 package core
 
 import (
@@ -5,6 +12,12 @@ import (
 
 	"github.com/ratsdev/llm-proxy/internal/convert"
 )
+
+// Version is the gateway version reported by the HTTP API, the console and the
+// CLI. It is replaced at build time:
+//
+//	go build -ldflags "-X github.com/ratsdev/llm-proxy/internal/core.Version=1.2.3" ./cmd/llm-proxy
+var Version = "0.3.0-dev"
 
 // Provider is one upstream service. All of its endpoints share one base URL
 // and each gateway endpoint adds its own upstream path.
@@ -135,6 +148,14 @@ func (u *User) CanUse(modelID string) bool {
 		}
 	}
 	return false
+}
+
+// RegistrationSettings controls console self-service registration. The first
+// administrator is always created through registration; these settings only
+// govern member accounts created after that.
+type RegistrationSettings struct {
+	SelfRegistration     bool     `json:"self_registration"`
+	DefaultAllowedModels []string `json:"default_allowed_models"`
 }
 
 // Config is one immutable snapshot of the gateway configuration.

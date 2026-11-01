@@ -212,7 +212,7 @@ Administrators manage the registration policy from **Administration → Settings
 | `self_registration` | `false` | When enabled, visitors can create their own member account from the sign-in screen. First-run administrator registration is always available regardless of this switch. |
 | `default_allowed_models` | `[]` | Model allow-list assigned to every self-registered account. `[]` grants no models; `["*"]` grants all models, including models added later. |
 
-The policy is stored in the `settings` table, hot-reloaded after saving, and exposed through `GET`/`PUT /api/ui/settings` to administrators and the public `GET /api/ui/registration` status used by the sign-in screen. The public status returns only whether first-run registration is required and whether self-registration is open; it never exposes the default allow-list. Registration attempts are throttled per source address (twenty per hour) so one visitor cannot create accounts, probe usernames, or spend password-hashing work without limit; a duplicate username gets the same generic conflict response as other rejected registrations.
+The policy is stored in the `settings` table, hot-reloaded after saving, and exposed through `GET`/`PUT /api/console/settings` to administrators and the public `GET /api/console/auth/registration` status used by the sign-in screen. The public status returns only whether first-run registration is required and whether self-registration is open; it never exposes the default allow-list. Registration attempts are throttled per source address (twenty per hour) so one visitor cannot create accounts, probe usernames, or spend password-hashing work without limit; a duplicate username gets the same generic conflict response as other rejected registrations.
 
 ### Administrator account
 
@@ -255,12 +255,12 @@ Open `http://127.0.0.1:4000/`.
 | Account | Identity, role, session expiry, and password change |
 | Requests | Recent model traffic: request ID, model, endpoint type, stream flag, status, duration, TTFT, output tokens per second, and tokens; provider details are administrator-only, and members see only their own requests |
 
-The console's API lives under `/api/ui`: `POST /api/ui/register` (first administrator or self-registration), the public `GET /api/ui/registration` status, `POST /api/ui/login`, `POST /api/ui/logout`, `POST /api/ui/password`, `GET`/`PUT /api/ui/settings` for administrators, the member-facing `GET /api/ui/catalog`, authenticated reads, CRUD under `/api/ui/providers`, `/api/ui/models`, and `/api/ui/users`, and self-service key management under `/api/ui/keys` (`PUT /api/ui/keys/{id}` with `{"disabled": true|false}` suspends or restores a key).
+The console's API lives under `/api/console`: `POST /api/console/auth/register` (first administrator or self-registration), the public `GET /api/console/auth/registration` status, `POST /api/console/auth/login`, `POST /api/console/auth/logout`, `POST /api/console/auth/password`, `GET`/`PUT /api/console/settings` for administrators, the member-facing `GET /api/console/catalog`, authenticated reads, CRUD under `/api/console/providers`, `/api/console/models`, and `/api/console/users`, and self-service key management under `/api/console/keys` (`PUT /api/console/keys/{id}` with `{"disabled": true|false}` suspends or restores a key). The session cookie is scoped to `/api/console`.
 
 Details worth knowing:
 
 - **Session cookie.** Login exchanges credentials for an in-memory session cookie (`HttpOnly`, `SameSite=Strict`, 12-hour TTL). Raw keys and passwords are not stored in browser storage. Restarting the gateway invalidates every session.
-- **Secrets.** Provider keys and custom headers are redacted from list responses; the provider edit form returns the stored credentials to an administrator session. API keys are returned only to their owner. Raw passwords are never returned.
+- **Secrets.** Provider API keys and custom headers are redacted from list responses. The provider edit form returns custom headers and the base URL so it can resubmit them, but never the stored API key: a blank key field keeps the stored credential. API keys are returned only to their owner. Raw passwords are never returned.
 - **In-memory statistics.** The dashboard and request log keep the latest 5,000 model requests in process memory. They reset on restart and are not a billing or audit system.
 - **Immediate activation.** Successful writes are hot-reloaded; there is no restart step.
 
@@ -418,7 +418,7 @@ Every wire format parses into the protocol-neutral IR in `internal/convert/ir/`,
 - **Interrupted stream:** the client receives the endpoint's terminal error event (`[DONE]` for OpenAI Chat, `event: error` for Claude Messages, `event: response.failed` for OpenAI Responses).
 - **Upstream ignored `stream`:** a complete JSON reply is relayed as JSON rather than synthesised into a stream.
 
-`GET /api` and `GET /api/ui/converters` list the selectable converters. A converter is rejected when the provider is saved if its source protocol does not match the endpoint. A non-streaming conversion failure returns `502 upstream_error`; a broken cross-protocol stream ends with the target protocol's error event.
+`GET /api` and `GET /api/console/converters` list the selectable converters. A converter is rejected when the provider is saved if its source protocol does not match the endpoint. A non-streaming conversion failure returns `502 upstream_error`; a broken cross-protocol stream ends with the target protocol's error event.
 
 ## Operations
 
@@ -439,16 +439,28 @@ Every wire format parses into the protocol-neutral IR in `internal/convert/ir/`,
 The module root is the public surface; everything else lives under `internal/`.
 
 ```
+web/                        embedded console sources (no build step, no dependencies)
+  embed.go                  //go:embed wrapper for the assets below
+  console/
+    index.html
+    css/                    base, layout, components, views
+    js/                     main, api, state, runtime, model, and components/ + views/ modules
 llmproxy.go                 package llmproxy: Version, NewApp, OpenStore + type aliases
 cmd/llm-proxy/              CLI entry point, flags, startup, shutdown
 internal/
-  core/                     configuration, routes, SQLite store, password hashing
+  app/                      composition root: App, hot reload, HTTP stack
+  http/
+    httpx/                  request ids, access log, response recorder, panic recovery
+    proxy/                  model API: auth, proxy, relay, upstream
+    console/                management API: sessions, accounts, CRUD, dashboard
+    webui/                  static console page and assets
+  service/                  Catalog, Accounts and Traffic application services
+  core/                     configuration types, routes, validation, builders, password
+  store/                    SQLite lifecycle, snapshot loading, CRUD, migrations
   convert/                  converter registry + protocol-neutral IR + adapters
     ir/                     request, response, stream event and usage types
     protocols/              OpenAI Chat, OpenAI Responses, Claude Messages adapters
   router/                   upstream selection, retries, sticky cache, HTTP clients
-  gateway/                  HTTP surface: routes, auth, relay, console wiring, App
-  ui/                       embedded console (no build step) and its JSON API
   util/                     error envelope, JSON helpers, SSE parser, HTTP bodies, IDs
 ```
 
@@ -456,18 +468,40 @@ internal/
 | --- | --- |
 | `llmproxy.go` | Public API: `Version`, `NewApp`, `OpenStore`, `DefaultDatabasePath`, type aliases |
 | `cmd/llm-proxy/` | CLI entry point, flags, startup, graceful shutdown |
-| `internal/core/version.go` | Version string; the only ldflags target |
-| `internal/core/types.go` | Runtime configuration types, wire formats and the editable console DTOs |
+| `web/embed.go` | Embeds `web/console`; the only place the assets enter the binary |
+| `web/console/js/main.js` | Console entry point: session boot, shell and hash routing |
+| `web/console/js/views/` | One module per page (overview, models, providers, users, settings, keys, requests, account) |
+| `web/console/js/components/` | Modal, form fields, row editors, tables, auth screens and layout |
+| `internal/app/app.go` | `App`: owns the store, services, console, static UI and atomically swapped proxy stack |
+| `internal/http/httpx/` | Request id, access log, response recorder, TTFT and panic recovery |
+| `internal/http/proxy/server.go` | Model API routes, index/health, model catalogue and authentication |
+| `internal/http/proxy/proxy.go` | Inbound request handling; selects and invokes the relay path |
+| `internal/http/proxy/relay.go` | JSON and SSE relay, token accounting, response writers |
+| `internal/http/proxy/relay_stream.go` | Stream framing, conversion and error events |
+| `internal/http/proxy/upstream.go` | Upstream reply reading, size caps and error mapping |
+| `internal/http/console/handler.go` | Console route table, access helpers and error envelope |
+| `internal/http/console/auth.go` | Login, registration, sessions and password changes |
+| `internal/http/console/admin.go` | Provider, model, user and settings CRUD |
+| `internal/http/console/dashboard.go` | Overview and request history endpoints |
+| `internal/http/console/keys.go` | Self-service API-key management |
+| `internal/http/console/payloads.go` | Console response payloads |
+| `internal/http/console/limiter.go` | Per-account and per-address login/registration throttling |
+| `internal/http/webui/handler.go` | Console page, assets, ETags, CSP and security headers |
+| `internal/service/catalog.go` | Provider/model CRUD followed by a configuration reload |
+| `internal/service/accounts.go` | Account, API-key and registration-settings writes |
+| `internal/service/traffic.go` | In-memory request window and dashboard aggregation |
+| `internal/core/types.go` | Runtime configuration types, wire formats, the build-time version string and the editable console DTOs |
 | `internal/core/routes.go` | Single source of truth for routes and endpoints |
 | `internal/core/validate.go` | Endpoint, identifier and timeout validation helpers |
 | `internal/core/build.go` | Entity builders that turn console input into validated configuration |
-| `internal/core/store.go` | Store lifecycle, codecs, password changes |
-| `internal/core/store_load.go` | Configuration snapshot loading (providers, models, users, keys) |
-| `internal/core/store_catalog.go` | Provider and model CRUD with catalog and binding validation |
-| `internal/core/store_accounts.go` | First-administrator registration, self-service member registration, user and API-key CRUD |
-| `internal/core/store_settings.go` | Registration policy settings and defaults in the `settings` table |
-| `internal/core/store_migrate.go` | Schema creation plus migrations for older databases (`store_migrate_endpoints.go`, `store_migrate_legacy.go`) |
+| `internal/core/errors.go` | Sentinel errors shared by the store and the console |
 | `internal/core/password.go` | PBKDF2 hashing and verification |
+| `internal/store/store.go` | Store lifecycle, connection pragmas and password changes |
+| `internal/store/store_load.go` | Configuration snapshot loading (providers, models, users, keys) |
+| `internal/store/store_catalog.go` | Provider and model CRUD with catalog and binding validation |
+| `internal/store/store_accounts.go` | First-administrator registration, member registration, user and API-key CRUD |
+| `internal/store/store_settings.go` | Registration policy settings and defaults in the `settings` table |
+| `internal/store/store_migrate.go` | Schema creation plus migrations (`store_migrate_endpoints.go`, `store_migrate_legacy.go`) |
 | `internal/convert/` | Converter catalogue (`catalog.go`: formats, IDs, direction validation), registry (`AdapterFor`), request/response entry points, error envelopes |
 | `internal/convert/ir/` | Protocol-neutral types, block helpers, reasoning and the shared usage parser |
 | `internal/convert/protocols/` | Adapter interfaces, usage shaping and stop-reason mapping shared by `openai/` and `anthropic/` |
@@ -476,20 +510,13 @@ internal/
 | `internal/router/router_sticky.go` | Sticky cache and 429 cooldowns |
 | `internal/router/session.go` | Conversation-affinity key derivation |
 | `internal/router/client.go` | Upstream HTTP clients, timeouts, HTTP/SOCKS5 proxies |
-| `internal/gateway/app.go` | `App`: owns the store, console handler and atomically swapped routing stack, plus the core type aliases |
-| `internal/gateway/api.go` | Server construction, route table, index/health/model endpoints, authentication, JSON error envelopes |
-| `internal/gateway/middleware.go` | Request id, panic recovery, access log, response recorder |
-| `internal/gateway/console_bridge.go` | Console handler wiring and request logging |
-| `internal/gateway/proxy.go` | Inbound request handling; selects and invokes the relay path |
-| `internal/gateway/relay.go` | JSON and SSE relay, token accounting, response writers |
-| `internal/gateway/relay_stream.go` | Stream framing, conversion and error events |
-| `internal/gateway/upstream.go` | Upstream reply reading, size caps and error mapping |
-| `internal/ui/` | Console handler, sessions, login throttling, dashboard, admin CRUD, embedded assets |
 | `internal/util/` | Client-facing error type, JSON helpers and field rewriting, SSE parser, body/response helpers, `crypto/rand` identifiers |
+
+Dependency direction is one way: `app` → `http/*` → `service` → `store` → `core`. The proxy never imports the console and the console never imports the proxy; they share only the `httpx` log and the `service.Traffic` window. The frontend modules mirror that split: `api.js` owns the fetch calls, `views/*` only render, and `runtime.js` carries the shell callbacks back to `main.js`.
 
 New wire-format work belongs in `internal/convert/protocols/` and `internal/convert/ir/`; `internal/convert/` owns the converter catalogue, the selectable registry and dispatch. Add a converter ID only when the direction is implemented and tested.
 
-Tests are grouped by feature, not by source file: each package keeps one `*_test.go` per concern (for example `internal/gateway/api_test.go` covers the HTTP surface, `relay_test.go` the relay paths, `ui_test.go` the console), and fixtures shared inside a package live in `helpers_test.go`.
+Tests are grouped by feature, not by source file: `internal/http/proxy` covers the model API and relay, `internal/http/console` the management API, `internal/app` the composition and dashboard flow, `internal/store` persistence and migrations, and `internal/service` the traffic window. Fixtures shared inside a package live in `helpers_test.go`.
 
 ## Development
 
@@ -504,11 +531,13 @@ golangci-lint run ./...    # v2.10.1, configured by .golangci.yml
 go test -race -cover ./...
 ```
 
+The console is plain native ES modules under `web/console`: there is no npm build, no bundler and no external runtime dependency. `web/embed.go` embeds the directory into the binary; edit `web/console/js/main.js` for the shell, `js/views/` for a page, `js/components/` for shared widgets, and the files under `js/` for API, state, formatting, routing and model helpers.
+
 Build with a version string:
 
 ```bash
 go build -trimpath \
-  -ldflags "-s -w -X github.com/ratsdev/llm-proxy/internal/core.Value=1.0.0" \
+  -ldflags "-s -w -X github.com/ratsdev/llm-proxy/internal/core.Version=1.0.0" \
   -o bin/llm-proxy ./cmd/llm-proxy
 ```
 
@@ -530,7 +559,7 @@ go build -trimpath \
 - Gateway credentials are 128-bit `crypto/rand` values. Identifier generation fails closed: if the system entropy source fails, key and session creation return an error instead of a predictable value.
 - Console passwords are stored as salted PBKDF2-HMAC-SHA256 verifiers, not plaintext.
 - With no API keys configured, anyone who can reach the port can use every model. The Web UI still requires a console login. Put the gateway behind a private network, VPN, or authenticating reverse proxy.
-- The Users page and the provider edit form expose stored provider secrets to an administrator session. API keys are visible only to their owner. Serve the console over HTTPS through your reverse proxy so the session cookie stays confidential.
+- The Users page exposes account records, and the provider edit form exposes custom headers and the base URL (including any embedded credentials) to an administrator session. Upstream API keys are never returned; a blank key field keeps the stored credential. API keys are visible only to their owner. Serve the console over HTTPS through your reverse proxy so the session cookie stays confidential.
 - Treat configured provider headers as privileged: they are applied after authentication headers and can override them.
 - The session cookie's `Secure` flag is derived from the connection, or from `X-Forwarded-Proto` when TLS terminates in front of the gateway. Only run behind a proxy you control, and make sure it sets that header.
 - `GET /api/health` is unauthenticated. Expose the port only on a network you trust.

@@ -1,14 +1,12 @@
 package core
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/ratsdev/llm-proxy/internal/util"
 )
 
-func buildProvider(input ProviderInput) (*Provider, error) {
+// BuildProvider validates editable input and renders the stored provider.
+func BuildProvider(input ProviderInput) (*Provider, error) {
 	id, err := configID("provider", input.ID)
 	if err != nil {
 		return nil, err
@@ -54,11 +52,12 @@ func buildProvider(input ProviderInput) (*Provider, error) {
 		Endpoints:      endpoints,
 		Headers:        headers,
 		Proxy:          proxy,
-		UpstreamModels: normalizeStringList(input.UpstreamModels),
+		UpstreamModels: NormalizeStringList(input.UpstreamModels),
 	}, nil
 }
 
-func buildModel(input ModelInput) (*Model, error) {
+// BuildModel validates editable input and renders the stored model.
+func BuildModel(input ModelInput) (*Model, error) {
 	id, err := configID("model", input.ID)
 	if err != nil {
 		return nil, err
@@ -143,10 +142,10 @@ func buildModel(input ModelInput) (*Model, error) {
 	}, nil
 }
 
-// modelInput renders a normalised model as editable input. A save returns the
-// value the next configuration snapshot will contain, so defaults, trimmed
+// ModelInputFrom renders a normalised model as editable input. A save returns
+// the value the next configuration snapshot will contain, so defaults, trimmed
 // identifiers and resolved bindings are visible to the caller immediately.
-func modelInput(model *Model) ModelInput {
+func ModelInputFrom(model *Model) ModelInput {
 	bindings := make([]ModelProviderInput, 0, len(model.Providers))
 	for _, binding := range model.Providers {
 		bindings = append(bindings, ModelProviderInput(binding))
@@ -166,7 +165,27 @@ func modelInput(model *Model) ModelInput {
 	}
 }
 
-func endpointConfig(endpoints map[WireFormat]ProviderEndpoint) map[string]ProviderEndpointInput {
+// ProviderInputFrom renders a normalised provider as editable input. A save
+// returns the value the next configuration snapshot will contain, so defaults,
+// trimmed identifiers and resolved endpoints are visible to the caller at once.
+func ProviderInputFrom(provider *Provider) ProviderInput {
+	maxRetries := provider.MaxRetries
+	return ProviderInput{
+		ID:             provider.ID,
+		Name:           provider.Name,
+		BaseURL:        provider.BaseURL,
+		APIKey:         provider.APIKey,
+		MaxRetries:     &maxRetries,
+		Timeout:        provider.Timeout,
+		Endpoints:      EndpointConfig(provider.Endpoints),
+		Headers:        provider.Headers,
+		Proxy:          provider.Proxy,
+		UpstreamModels: provider.UpstreamModels,
+	}
+}
+
+// EndpointConfig renders the resolved endpoint table as editable input.
+func EndpointConfig(endpoints map[WireFormat]ProviderEndpoint) map[string]ProviderEndpointInput {
 	out := make(map[string]ProviderEndpointInput, len(endpoints))
 	for format, endpoint := range endpoints {
 		out[string(format)] = ProviderEndpointInput{
@@ -177,31 +196,9 @@ func endpointConfig(endpoints map[WireFormat]ProviderEndpoint) map[string]Provid
 	return out
 }
 
-func decodeJSON(raw string, target any) error {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	return json.Unmarshal([]byte(raw), target)
-}
-
-func encodeJSON(value any) (string, error) {
-	encoded, err := util.Marshal(value)
-	if err != nil {
-		return "", err
-	}
-	return string(encoded), nil
-}
-
-func boolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
-}
-
-// normalizeStringList trims, drops empty entries, and removes duplicates while
+// NormalizeStringList trims, drops empty entries, and removes duplicates while
 // preserving the operator's ordering.
-func normalizeStringList(values []string) []string {
+func NormalizeStringList(values []string) []string {
 	out := make([]string, 0, len(values))
 	seen := make(map[string]bool, len(values))
 	for _, value := range values {

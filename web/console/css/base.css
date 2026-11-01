@@ -1,0 +1,122 @@
+:root {
+  color-scheme: dark;
+  --fs-2xs: 10.5px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 12.5px;
+  --fs-base: 13px;
+  --fs-lg: 14px;
+  --fs-xl: 18px;
+  --fs-2xl: 21px;
+  --control-h: 32px;
+  --control-h-sm: 28px;
+  --control-pad: 0 12px;
+  --input-pad: 6px 10px;
+  --bg: #141414;
+  --sidebar-bg: #1a1a1a;
+  --panel: #1c1c1c;
+  --card: #242424;
+  --card-2: #2a2a2a;
+  --panel-2: #2e2e2e;
+  --panel-3: #383838;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text: #f2f2f2;
+  --text-soft: #d6d6d6;
+  --muted: #a3a3a3;
+  --muted-2: #7c7c7c;
+  --accent: #1a75c5;
+  --accent-hover: #2b87d8;
+  --accent-soft: rgba(26, 117, 197, 0.16);
+  --accent-line: rgba(77, 157, 235, 0.55);
+  --active-nav: #24384c;
+  --active-nav-text: #c6e1ff;
+  --cyan: #38bdf8;
+  --good: #39c98b;
+  --good-soft: rgba(57, 201, 139, 0.13);
+  --warn: #f0a94a;
+  --warn-soft: rgba(240, 169, 74, 0.13);
+  --bad: #f07070;
+  --bad-soft: rgba(240, 112, 112, 0.13);
+  --radius: 16px;
+  --radius-sm: 8px;
+  --radius-pill: 999px;
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
+  --mono: ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, Consolas, monospace;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Component display rules (for example .btn { display: inline-flex }) must not
+   override the hidden attribute, or a disabled action stays visible. */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+.boot {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.ellipsis {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+

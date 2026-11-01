@@ -48,13 +48,19 @@ linters:
           - gocyclo
       # These blocks re-export types documented in their defining package, under
       # one comment for the whole block. Every other revive rule still applies.
-      - path: internal/(gateway/app|router/router|ui/ui)\.go
+      - path: internal/router/router\.go
         linters:
           - revive
         text: (should have comment|should be of the form)
       # Forwarding the upstream body and calling the configured upstream are the
       # gateway's purpose; gosec's taint analysis sees them as XSS/SSRF sinks.
-      - path: internal/gateway/relay\.go
+      - path: internal/http/proxy/relay\.go
+        linters:
+          - gosec
+        text: G705
+      # The app writes protocol terminal frames after a panic; the bytes come
+      # from the converter registry, not from a caller-controlled string.
+      - path: internal/app/app\.go
         linters:
           - gosec
         text: G705
@@ -70,12 +76,12 @@ linters:
         text: G404
       # Provider and account records exist to carry secrets; they are never
       # logged and are returned only to an authenticated console session.
-      - path: internal/core/.*\.go
+      - path: internal/(core|store)/.*\.go
         linters:
           - gosec
         text: G117
       # The database path comes from the operator's --db flag.
-      - path: internal/core/store\.go
+      - path: internal/store/store\.go
         linters:
           - gosec
         text: G304

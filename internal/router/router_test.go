@@ -526,7 +526,7 @@ func TestRouterUpstreamHeaders(t *testing.T) {
 	if headers.Get("x-extra") != "1" {
 		t.Fatalf("extra header missing: %v", headers)
 	}
-	if headers.Get("User-Agent") != "llm-proxy/"+core.Value {
+	if headers.Get("User-Agent") != "llm-proxy/"+core.Version {
 		t.Fatalf("user agent = %q", headers.Get("User-Agent"))
 	}
 	if headers.Get("Accept") != "application/json" {

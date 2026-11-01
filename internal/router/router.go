@@ -363,7 +363,7 @@ func upstreamHeaders(provider *Provider, wire WireFormat, stream bool, inbound m
 	} else {
 		headers.Set("Accept", "application/json")
 	}
-	headers.Set("User-Agent", "llm-proxy/"+core.Value)
+	headers.Set("User-Agent", "llm-proxy/"+core.Version)
 
 	if provider.APIKey != "" {
 		if wire == wireMessages {
