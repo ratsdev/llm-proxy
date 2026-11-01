@@ -144,6 +144,77 @@ func TestRouterHonoursStateOfPreviousGeneration(t *testing.T) {
 	}
 }
 
+// A Responses continuation carries only previous_response_id, so the pin that
+// recorded the issuing provider must override the rotation strategy: only the
+// upstream that stored the chain can resolve the id.
+func TestRouterHonoursResponseChainPin(t *testing.T) {
+	t.Parallel()
+
+	var p1Hits, p2Hits atomic.Int32
+	p1Server := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		p1Hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	})
+	p2Server := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		p2Hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	})
+	p1 := testProvider("p1", p1Server.URL, "/responses")
+	p2 := testProvider("p2", p2Server.URL, "/responses")
+	model := &Model{ID: "m", Routing: RoutingRoundRobin, Providers: []ModelProvider{
+		{ProviderID: "p1", UpstreamModel: "u1"},
+		{ProviderID: "p2", UpstreamModel: "u2"},
+	}}
+
+	state := NewState()
+	state.PinResponse("resp_prev", "p2", "u2")
+	router, err := NewRouter(testConfig([]*Provider{p1, p2}, model), WithState(state), WithSleep(noSleep))
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	defer router.Close()
+
+	// The continuation has no conversation fingerprint of its own: only the
+	// chain pin can keep it on the provider that issued resp_prev.
+	payload := map[string]any{"model": "m", "previous_response_id": "resp_prev", "input": "and then?"}
+	for turn := 0; turn < 3; turn++ {
+		result, err := router.Send(t.Context(), RouteRequest{
+			Model: model, PreferredFormat: "responses",
+			ChainResponseID: "resp_prev", Payload: payload,
+		})
+		if err != nil {
+			t.Fatalf("send %d: %v", turn, err)
+		}
+		_ = result.Close()
+		if result.ProviderID != "p2" {
+			t.Fatalf("send %d provider = %q, want the chained p2", turn, result.ProviderID)
+		}
+	}
+	if p1Hits.Load() != 0 || p2Hits.Load() != 3 {
+		t.Fatalf("upstream hits = p1:%d p2:%d", p1Hits.Load(), p2Hits.Load())
+	}
+}
+
+func TestStateResponsePinCacheIsBounded(t *testing.T) {
+	t.Parallel()
+
+	state := NewState()
+	for index := 0; index < stickyCacheSize+5; index++ {
+		state.PinResponse(fmt.Sprintf("resp-%d", index), "p", "u")
+	}
+	state.mu.Lock()
+	size := state.respOrder.Len()
+	entries := len(state.responses)
+	_, oldest := state.responses["resp-0"]
+	state.mu.Unlock()
+	if size != stickyCacheSize || entries != stickyCacheSize {
+		t.Fatalf("cache size = %d, entries = %d", size, entries)
+	}
+	if oldest {
+		t.Fatal("oldest response pin survived eviction")
+	}
+}
+
 func TestRouterStickyCacheIsBounded(t *testing.T) {
 	t.Parallel()
 

@@ -70,14 +70,20 @@ type fakeRouter struct {
 	send func(model *core.Model, payload map[string]any, stickyID, inboundProtocol string) (*router.RouteResult, error)
 
 	lastStickyID     string
+	lastChainID      string
 	lastProtocol     core.WireFormat
 	lastInboundHeads map[string]string
 	lastPayload      map[string]any
+
+	pinnedResponseID    string
+	pinnedProvider      string
+	pinnedUpstreamModel string
 }
 
 func (f *fakeRouter) Send(_ context.Context, request router.RouteRequest) (*router.RouteResult, error) {
 	f.mu.Lock()
 	f.lastStickyID = request.StickyID
+	f.lastChainID = request.ChainResponseID
 	f.lastInboundHeads = request.InboundHeaders
 	f.lastProtocol = request.PreferredFormat
 	f.lastPayload = request.Payload
@@ -87,6 +93,16 @@ func (f *fakeRouter) Send(_ context.Context, request router.RouteRequest) (*rout
 		return staticResult(request.Model, http.StatusOK, `{"ok":true}`), nil
 	}
 	return f.send(request.Model, request.Payload, request.StickyID, string(request.PreferredFormat))
+}
+
+// PinResponse makes the fake satisfy responseChainPinner so the relay's
+// previous_response_id chain pinning is observable in tests.
+func (f *fakeRouter) PinResponse(responseID, providerID, upstreamModel string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pinnedResponseID = responseID
+	f.pinnedProvider = providerID
+	f.pinnedUpstreamModel = upstreamModel
 }
 
 func staticResult(model *core.Model, status int, body string) *router.RouteResult {

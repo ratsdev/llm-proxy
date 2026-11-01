@@ -99,6 +99,112 @@ func TestServerForwardsAnthropicHeaders(t *testing.T) {
 	}
 }
 
+// Volcengine Ark speaks the OpenAI wire formats natively. Same-format traffic
+// must keep the vendor extensions: built-in tools, context caching, thinking
+// and the previous_response_id conversation chain.
+func TestServerResponsesKeepsArkFeaturesAndPinsChain(t *testing.T) {
+	t.Parallel()
+
+	router := &fakeRouter{
+		send: func(model *core.Model, payload map[string]any, stickyID, inboundProtocol string) (*routing.RouteResult, error) {
+			return &routing.RouteResult{
+				ProviderID:    "provider",
+				UpstreamModel: firstUpstream(model),
+				WireFormat:    wireResponses,
+				Status:        http.StatusOK,
+				Header:        http.Header{"Content-Type": []string{"application/json"}},
+				Body: io.NopCloser(strings.NewReader(
+					`{"id":"resp_new","object":"response","model":"model-a","status":"completed",` +
+						`"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}`)),
+			}, nil
+		},
+	}
+	server := newTestServer(t, router, nil)
+
+	request, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/responses", strings.NewReader(
+		`{"model":"model/a","input":"北京的天气怎么样？","previous_response_id":"resp_prev",`+
+			`"tools":[{"type":"web_search","max_keyword":2}],`+
+			`"caching":{"type":"enabled"},"thinking":{"type":"disabled"}}`))
+	request.Header.Set("authorization", "Bearer key-a")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", response.StatusCode)
+	}
+	body := decodeBody(t, response)
+	if body["id"] != "resp_new" || body["model"] != "model/a" {
+		t.Fatalf("body = %v", body)
+	}
+
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	if router.lastProtocol != wireResponses {
+		t.Fatalf("protocol = %q", router.lastProtocol)
+	}
+	if router.lastChainID != "resp_prev" {
+		t.Fatalf("chain id = %q", router.lastChainID)
+	}
+	if tools, ok := util.AsSlice(router.lastPayload["tools"]); !ok || len(tools) != 1 {
+		t.Fatalf("tools not forwarded: %v", router.lastPayload["tools"])
+	}
+	if router.lastPayload["caching"] == nil || router.lastPayload["thinking"] == nil {
+		t.Fatalf("ark extensions dropped: %v", router.lastPayload)
+	}
+	if router.pinnedResponseID != "resp_new" || router.pinnedProvider != "provider" ||
+		router.pinnedUpstreamModel != "model-a" {
+		t.Fatalf("chain pin = %q %q %q", router.pinnedResponseID, router.pinnedProvider, router.pinnedUpstreamModel)
+	}
+}
+
+func TestServerResponsesStreamPinsChain(t *testing.T) {
+	t.Parallel()
+
+	const stream = "event: response.created\n" +
+		"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stream\",\"model\":\"model-a\",\"status\":\"in_progress\"}}\n\n" +
+		"event: response.output_text.delta\n" +
+		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_stream\",\"model\":\"model-a\",\"status\":\"completed\"," +
+		"\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"total_tokens\":5}}}\n\n"
+
+	router := &fakeRouter{
+		send: func(model *core.Model, payload map[string]any, stickyID, inboundProtocol string) (*routing.RouteResult, error) {
+			return &routing.RouteResult{
+				ProviderID:    "provider",
+				UpstreamModel: firstUpstream(model),
+				WireFormat:    wireResponses,
+				Status:        http.StatusOK,
+				Header:        http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:          io.NopCloser(strings.NewReader(stream)),
+			}, nil
+		},
+	}
+	server := newTestServer(t, router, nil)
+
+	response := doJSON(t, http.MethodPost, server.URL+"/api/v1/responses", "key-a",
+		`{"model":"model/a","input":"continue the chain","previous_response_id":"resp_prev","stream":true}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", response.StatusCode)
+	}
+	body := readBody(t, response)
+	if !strings.Contains(body, "resp_stream") || !strings.Contains(body, `"model":"model/a"`) {
+		t.Fatalf("stream body = %q", body)
+	}
+
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	if router.lastChainID != "resp_prev" {
+		t.Fatalf("chain id = %q", router.lastChainID)
+	}
+	if router.pinnedResponseID != "resp_stream" || router.pinnedUpstreamModel != "model-a" {
+		t.Fatalf("chain pin = %q %q", router.pinnedResponseID, router.pinnedUpstreamModel)
+	}
+}
+
 func TestServerUpstreamInvalidJSON(t *testing.T) {
 	t.Parallel()
 

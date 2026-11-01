@@ -56,6 +56,7 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request, spec core.R
 		Stream:          stream,
 		InboundHeaders:  inboundHeaders(r),
 		StickyID:        stickyID,
+		ChainResponseID: strings.TrimSpace(util.StringValue(payload["previous_response_id"])),
 		PreferredFormat: spec.Wire,
 		Payload:         payload,
 	}
@@ -99,4 +100,18 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request, spec core.R
 		log:            log,
 	}
 	s.relay(w, r, result, relay)
+	if relay.responseID != "" {
+		s.pinResponseChain(result, relay.responseID)
+	}
+}
+
+// pinResponseChain remembers the provider binding that issued one Responses
+// API id, so the next turn carrying it as previous_response_id returns to the
+// upstream that can resolve the chain.
+func (s *Server) pinResponseChain(result *router.RouteResult, responseID string) {
+	pinner, ok := s.router.(responseChainPinner)
+	if !ok {
+		return
+	}
+	pinner.PinResponse(responseID, result.ProviderID, result.UpstreamModel)
 }

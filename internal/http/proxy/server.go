@@ -35,6 +35,13 @@ type routerAPI interface {
 	Send(ctx context.Context, request router.RouteRequest) (*router.RouteResult, error)
 }
 
+// responseChainPinner is implemented by routers that remember which provider
+// issued a Responses API id, so a continuation carrying previous_response_id
+// is routed back to the upstream that owns the conversation chain.
+type responseChainPinner interface {
+	PinResponse(responseID, providerID, upstreamModel string)
+}
+
 // Server exposes the model-facing HTTP API.
 type Server struct {
 	cfg       *core.Config

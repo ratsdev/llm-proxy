@@ -55,8 +55,12 @@ type relaySpec struct {
 	// requested upstream on behalf of the console, so a caller that did not ask
 	// for usage still sees the stream it expects.
 	dropUsageChunk bool
-	log            *httpx.RequestLog
-	usage          ir.Usage
+	// responseID captures the id of a same-format Responses reply so the
+	// proxy can pin the previous_response_id conversation chain to this
+	// provider after the relay completes.
+	responseID string
+	log        *httpx.RequestLog
+	usage      ir.Usage
 }
 
 // trackUsage merges one partial usage update and refreshes the access-log
@@ -135,6 +139,9 @@ func (s *Server) relayJSON(w http.ResponseWriter, r *http.Request, result *route
 	// to the client are the upstream bytes with only "model" replaced.
 	if usage, ok := usageFromObject(object); ok {
 		spec.trackUsage(usage)
+	}
+	if spec.inbound == convert.Responses && spec.upstream == convert.Responses {
+		spec.responseID = util.StringValue(object["id"])
 	}
 	if rewritten, ok := util.ReplaceJSONStringField(data, "model", spec.modelID); ok {
 		data = rewritten
@@ -228,6 +235,31 @@ func usageFromStreamLine(line []byte) (ir.Usage, bool) {
 		return ir.Usage{}, false
 	}
 	return usageFromObject(object)
+}
+
+// responseIDFromStreamLine extracts the response id from a Responses
+// "response.created" SSE data line. Any other line yields an empty string, so
+// the relay keeps looking until the chain id shows up.
+func responseIDFromStreamLine(line []byte) string {
+	trimmed := bytes.TrimSpace(line)
+	const prefix = "data:"
+	if !bytes.HasPrefix(trimmed, []byte(prefix)) {
+		return ""
+	}
+	payload := bytes.TrimSpace(trimmed[len(prefix):])
+	value, err := util.Decode(payload)
+	if err != nil {
+		return ""
+	}
+	object, ok := util.AsMap(value)
+	if !ok || util.StringValue(object["type"]) != "response.created" {
+		return ""
+	}
+	response, ok := util.AsMap(object["response"])
+	if !ok {
+		return ""
+	}
+	return util.StringValue(response["id"])
 }
 
 // isUsageOnlyChunk reports whether an SSE data line carries nothing but token

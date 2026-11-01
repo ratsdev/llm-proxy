@@ -46,6 +46,10 @@ func (s *Server) relaySSE(w http.ResponseWriter, r *http.Request, result *router
 		if usage, ok := usageFromStreamLine(line); ok {
 			spec.trackUsage(usage)
 		}
+		if spec.inbound == convert.Responses && spec.responseID == "" &&
+			bytes.Contains(line, []byte(`"response.created"`)) {
+			spec.responseID = responseIDFromStreamLine(line)
+		}
 		if tracker.Line(line) {
 			terminalSeen = true
 		}

@@ -84,6 +84,7 @@ type RouteRequest struct {
 	Stream          bool
 	InboundHeaders  map[string]string
 	StickyID        string
+	ChainResponseID string
 	PreferredFormat WireFormat
 	Payload         map[string]any
 }
@@ -200,6 +201,13 @@ func (r *Router) Close() {
 	r.pool.Close()
 }
 
+// PinResponse remembers which provider binding issued a Responses API
+// response id, so a continuation carrying previous_response_id keeps routing
+// to the upstream that owns the conversation chain.
+func (r *Router) PinResponse(responseID, providerID, upstreamModel string) {
+	r.state.PinResponse(responseID, providerID, upstreamModel)
+}
+
 // Send converts the request for each candidate and dispatches it. Candidates are
 // only built from providers whose endpoint declares a converter for the inbound
 // wire format, so a body is either forwarded unchanged (apart from the model
@@ -283,7 +291,7 @@ func (r *Router) dispatch(
 		return nil, err
 	}
 
-	ordered := r.state.routeOrder(candidates, req.StickyID, req.Model.ID, req.Model.Routing, r.rand)
+	ordered := r.state.routeOrder(candidates, req.StickyID, req.ChainResponseID, req.Model.ID, req.Model.Routing, r.rand)
 	routed := false
 	defer func() {
 		if !routed {

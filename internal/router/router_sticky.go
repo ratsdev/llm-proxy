@@ -20,35 +20,42 @@ type cooldownKey struct {
 }
 
 // State is the routing memory that is independent of a configuration snapshot:
-// conversation pins, 429 cooldowns and round-robin cursors. App owns one State
-// and hands it to every Router it builds, so an administrative change reloads
-// the configuration without moving running conversations to another provider or
-// restarting every rotation at the first candidate.
+// conversation pins, Responses-chain pins, 429 cooldowns and round-robin
+// cursors. App owns one State and hands it to every Router it builds, so an
+// administrative change reloads the configuration without moving running
+// conversations to another provider or restarting every rotation at the first
+// candidate.
 //
 // A State is safe for concurrent use and its caches are bounded: pins are an LRU
 // of stickyCacheSize entries, and cooldowns and cursors are keyed by model and
 // provider identifiers, so they are bounded by the configured catalog.
 type State struct {
-	mu         sync.Mutex
-	sticky     map[string]stickyEntry
-	order      *list.List
-	elements   map[string]*list.Element
-	cooldown   map[cooldownKey]time.Time
-	roundRobin map[string]uint64
+	mu           sync.Mutex
+	sticky       map[string]stickyEntry
+	order        *list.List
+	elements     map[string]*list.Element
+	responses    map[string]stickyEntry
+	respOrder    *list.List
+	respElements map[string]*list.Element
+	cooldown     map[cooldownKey]time.Time
+	roundRobin   map[string]uint64
 }
 
 // NewState builds an empty routing memory.
 func NewState() *State {
 	return &State{
-		sticky:     make(map[string]stickyEntry),
-		order:      list.New(),
-		elements:   make(map[string]*list.Element),
-		cooldown:   make(map[cooldownKey]time.Time),
-		roundRobin: make(map[string]uint64),
+		sticky:       make(map[string]stickyEntry),
+		order:        list.New(),
+		elements:     make(map[string]*list.Element),
+		responses:    make(map[string]stickyEntry),
+		respOrder:    list.New(),
+		respElements: make(map[string]*list.Element),
+		cooldown:     make(map[cooldownKey]time.Time),
+		roundRobin:   make(map[string]uint64),
 	}
 }
 
-func (s *State) routeOrder(candidates []candidate, requestID, modelID, routing string, rand func() float64) []candidate {
+func (s *State) routeOrder(candidates []candidate, requestID, chainID, modelID, routing string, rand func() float64) []candidate {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -58,15 +65,25 @@ func (s *State) routeOrder(candidates []candidate, requestID, modelID, routing s
 				if item.modelProvider.ProviderID == entry.providerID &&
 					item.modelProvider.UpstreamModel == entry.upstreamModel {
 					s.touchLocked(requestID)
-					ordered := make([]candidate, 0, len(candidates))
-					ordered = append(ordered, item)
-					ordered = append(ordered, candidates[:index]...)
-					ordered = append(ordered, candidates[index+1:]...)
-					return s.demoteCoolingLocked(ordered, modelID, time.Now())
+					return s.demoteCoolingLocked(moveToFront(candidates, index), modelID, time.Now())
 				}
 			}
 			// The pinned upstream cannot serve this request any more.
 			s.removeLocked(requestID)
+		}
+	}
+
+	// A Responses continuation (previous_response_id) must land on the
+	// provider that issued the chained response; only it can resolve the id.
+	if chainID != "" {
+		if entry, ok := s.responses[chainID]; ok {
+			for index, item := range candidates {
+				if item.modelProvider.ProviderID == entry.providerID &&
+					item.modelProvider.UpstreamModel == entry.upstreamModel {
+					s.touchRespLocked(chainID)
+					return s.demoteCoolingLocked(moveToFront(candidates, index), modelID, time.Now())
+				}
+			}
 		}
 	}
 
@@ -75,6 +92,16 @@ func (s *State) routeOrder(candidates []candidate, requestID, modelID, routing s
 	// request, so a tentative pick that is about to fail cannot be observed by
 	// a concurrent request carrying the same id.
 	return s.demoteCoolingLocked(ordered, modelID, time.Now())
+}
+
+// moveToFront reorders candidates so the entry at index comes first. The
+// returned slice is a copy, keeping the caller's candidate list untouched.
+func moveToFront(candidates []candidate, index int) []candidate {
+	ordered := make([]candidate, 0, len(candidates))
+	ordered = append(ordered, candidates[index])
+	ordered = append(ordered, candidates[:index]...)
+	ordered = append(ordered, candidates[index+1:]...)
+	return ordered
 }
 
 // strategyOrderLocked applies the model's routing strategy to a new session.
@@ -161,6 +188,40 @@ func (s *State) pin(requestID string, entry candidate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pinLocked(requestID, entry)
+}
+
+// PinResponse records which provider binding issued one Responses API response
+// id, so a continuation carrying it as previous_response_id is routed back to
+// the upstream that can resolve the conversation chain. The gateway relay
+// calls it after a successful same-format Responses reply.
+func (s *State) PinResponse(responseID, providerID, upstreamModel string) {
+	if responseID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if element, ok := s.respElements[responseID]; ok {
+		s.respOrder.MoveToBack(element)
+	} else {
+		s.respElements[responseID] = s.respOrder.PushBack(responseID)
+	}
+	s.responses[responseID] = stickyEntry{providerID: providerID, upstreamModel: upstreamModel}
+	for s.respOrder.Len() > stickyCacheSize {
+		front := s.respOrder.Front()
+		if front == nil {
+			break
+		}
+		s.respOrder.Remove(front)
+		evicted, _ := front.Value.(string)
+		delete(s.respElements, evicted)
+		delete(s.responses, evicted)
+	}
+}
+
+func (s *State) touchRespLocked(responseID string) {
+	if element, ok := s.respElements[responseID]; ok {
+		s.respOrder.MoveToBack(element)
+	}
 }
 
 func (s *State) pinLocked(requestID string, entry candidate) {
